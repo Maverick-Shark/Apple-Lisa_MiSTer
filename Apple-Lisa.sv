@@ -10,8 +10,27 @@
 
 module emu
 (
-	`include "sys/emu_ports.vh"
+`ifdef MISTER_CHAMELEON96
+    `include "template/sys/emu_ports.vh"
+`else
+    `include "sys/emu_ports.vh"
+`endif
 );
+
+`ifdef MISTER_CHAMELEON96
+    assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML,
+            SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
+    wire calibrated;
+    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] online = 0;
+    always @(posedge clk_sys) online <= {online[0],calibrated};
+    wire ram_ready = online[1];
+    wire [5:0] sd_blk_cnt[3];
+    assign sd_blk_cnt[0] = 0;
+    assign sd_blk_cnt[1] = 0;
+    assign sd_blk_cnt[2] = 0;
+`else
+    wire ram_ready = 1'b1;
+`endif
 
     reg twiggy = 0, cpu_3a = 0;
     wire upper_disk_present, flp_disk_present;
@@ -99,7 +118,9 @@ module emu
         "O8,I/O ROM,A8 (Sony),40 (Twiggy);",
         "-;",
         "D2O34,Memory,512KB,1MB,1.5MB,2MB;",
+`ifndef MISTER_CHAMELEON96
         "O56,CPU Speed,5 MHz,10 MHz,15 MHz,20 MHz;",
+`endif
         "-;",
         "P1,Video;",
         "P1ODE,Monitor,White,Green,Amber;",
@@ -165,6 +186,10 @@ module emu
                           changes_pending, status[7] && (^status[16:15]),
                           !status[7], status[8]}),
 
+`ifdef MISTER_CHAMELEON96
+        .sd_blk_cnt(sd_blk_cnt),
+        .ioctl_upload_req(1'b0),
+`endif
         .sd_lba(sd_lba),
         .sd_rd(sd_rd),
         .sd_wr(sd_wr),
@@ -184,7 +209,7 @@ module emu
         .ioctl_wr(ioctl_write),
         .ioctl_addr(ioctl_addr),
         .ioctl_dout(ioctl_data),
-        .ioctl_wait(1'b0),
+        .ioctl_wait(!ram_ready),
 
         .ps2_key(ps2_key),
         .ps2_mouse(ps2_mouse),
@@ -256,7 +281,7 @@ module emu
     reg n_reset = 0;
     always_ff @(posedge clk_sys) begin
         reg [15:0] rst_cnt;
-        if (!pll_locked || status[0] || buttons[1] || RESET || rom_loading || io_loading) begin
+        if (!pll_locked || !ram_ready || status[0] || buttons[1] || RESET || rom_loading || io_loading) begin
             rst_cnt <= '1;
             n_reset <= 0;
         end else if (rst_cnt) begin
@@ -684,6 +709,38 @@ module emu
     wire        sdram_wrl = ~_LDS_SRAM;  // low byte written (during a write)
     wire        sdram_wrh = ~_UDS_SRAM;  // high byte written
 
+`ifdef MISTER_CHAMELEON96
+    wire clk_ram, clk_cap, ps_locked, phase_en, updn, phase_done;
+    wire [4:0] cntsel;
+    wire [20:0] ps_addr;
+    wire [15:0] ps_data, ps_q;
+    wire [1:0] ps_we, ps_ready;
+    wire ps_rd, ps_valid;
+    ch96_psram_pll pll_psram (
+        .refclk(CLK_50M), .clk(clk_ram), .clk_cap(clk_cap), .locked(ps_locked),
+        .phase_en(phase_en), .cntsel(cntsel), .updn(updn), .phase_done(phase_done)
+    );
+    assign PSRAM_SCLK = clk_ram;
+    assign PSRAM2_SCLK = clk_ram;
+    ch96_psram phy (
+        .clk(clk_ram), .scanclk(CLK_50M), .clk_cap(clk_cap), .pll_locked(ps_locked),
+        .phase_en(phase_en), .cntsel(cntsel), .updn(updn), .phase_done(phase_done),
+        .calibrated(calibrated), .addr(ps_addr), .din(ps_data), .rd(ps_rd), .we(ps_we),
+        .ready(ps_ready), .valid(ps_valid), .q(ps_q),
+        .PSRAM_CE_N(PSRAM_CE_N), .PSRAM_SIO_IN(PSRAM_SIO_IN),
+        .PSRAM_SIO_OUT(PSRAM_SIO_OUT), .PSRAM_SIO_OE(PSRAM_SIO_OE),
+        .PSRAM2_CE_N(PSRAM2_CE_N), .PSRAM2_SIO_IN(PSRAM2_SIO_IN),
+        .PSRAM2_SIO_OUT(PSRAM2_SIO_OUT), .PSRAM2_SIO_OE(PSRAM2_SIO_OE)
+    );
+
+    lisa_memory memory (
+        .clk_sys(clk_sys), .clk_ram(clk_ram), .calibrated(calibrated), .online(ram_ready),
+        .ras_n(_RAS_SRAM), .cas_n(_CAS_SRAM), .addr(A_SRAM), .write(sdram_we),
+        .lanes({sdram_wrh,sdram_wrl}), .din(sdram_din), .dout(sdram_dout),
+        .ps_addr(ps_addr), .ps_data(ps_data), .rd(ps_rd), .we(ps_we),
+        .ready(ps_ready), .valid(ps_valid), .q(ps_q)
+    );
+`else
     // Deterministic SDRAM controller instance (replaces the async req/ack bridge
     // + Sorgelig arbiter). It phase-locks to the Lisa memory cycle so read data
     // is always ready in time, at 1x..4x. See rtl/sdram_lisa.sv.
@@ -720,6 +777,8 @@ module emu
         .refresh_cnt(sdram_refresh_cnt),
         .access_cnt(sdram_access_cnt)
     );
+
+`endif
 
     // Keyboard Adaptor
     wire [7:0] hid_key_code;
@@ -1153,7 +1212,11 @@ module emu
         ._RESET(),
         ._NMISW(1'b1), // NMI switch normally open (high)
 
+`ifdef MISTER_CHAMELEON96
+        .SPEED_SEL(2'b00), // one 32-clock memory slot per eight dots
+`else
         .SPEED_SEL(status[6:5]),
+`endif
         .speed_4x(speed_4x),
         .CPU_ROM_SEL(cpu_3a),
         .rom_addr(rom_addr), .rom_override(rom_override), .rom_data(rom_data),

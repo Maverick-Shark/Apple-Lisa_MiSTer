@@ -1,12 +1,16 @@
 # Apple Lisa for MiSTer
 
+**Chameleon96** · [Download Apple-Lisa_ch96.rbf](https://raw.githubusercontent.com/Maverick-Shark/Apple-Lisa_MiSTer/ch96/releases/Apple-Lisa_ch96.rbf) · [Installation, memory map and build](CH96.md)
+
+The Chameleon96 build requires the dual APS6404L PSRAM add-on and uses the original 5 MHz CPU speed.
+
 Emulates a Lisa 1 with two Twiggy drives or a Lisa 2/5 with a Sony drive. 
 
 The Macintosh XL Screen Kit (608x431) is enabled when CPU ROM 3A is used. 800K disks are supported with the appropriate driver. Experimental LisaDAC hardware support.
 
 ## Usage
 
-* Copy the latest RBF from [/releases](/releases) to a core folder on your SD card (e.g. `/media/fat/_Computer`)
+* For Chameleon96 copy [Apple-Lisa_ch96.rbf](releases/Apple-Lisa_ch96.rbf) to a core folder on your SD card (e.g. `/media/fat/_Computer`)
 * Place Lisa media in e.g. `/media/fat/games/Apple-Lisa/`
 
 | Machine | I/O ROM | Floppy menu |
